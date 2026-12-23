@@ -164,6 +164,26 @@ public class APIClient : MonoBehaviour
     {
         requestInProgress = true;
 
+        // A backend restart can restore an older location while Unity keeps
+        // running. Synchronize the scene BEFORE checking NPC presence.
+        LocationSync sceneSync = FindObjectOfType<LocationSync>();
+        if (sceneSync != null)
+        {
+            bool locationReady = false;
+            yield return sceneSync.EnsureCurrentLocation(ok => locationReady = ok);
+            if (!locationReady)
+            {
+                AppendSystemError(requestNPC,
+                    "Cannot contact the backend to synchronize the current scene. Please retry.");
+                requestInProgress = false;
+                yield break;
+            }
+        }
+        else
+        {
+            Debug.LogWarning("APIClient: LocationSync missing; current backend location was not verified.");
+        }
+
         RequestData data = new RequestData
         {
             text = playerMessage,

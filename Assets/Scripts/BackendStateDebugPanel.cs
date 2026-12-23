@@ -20,6 +20,8 @@ public class BackendStateDebugPanel : MonoBehaviour
     [SerializeField, Min(1f)] private float refreshIntervalSeconds = 3f;
 
     private bool requestInProgress;
+    private bool retryAfterConnectionError;
+    private bool pendingRefresh;
     private float nextRefreshTime;
 
     [System.Serializable]
@@ -51,14 +53,38 @@ public class BackendStateDebugPanel : MonoBehaviour
 
     private void OnEnable()
     {
+        LocationSync.BackendLocationSynchronized += OnLocationSynchronized;
         nextRefreshTime = Time.unscaledTime + refreshIntervalSeconds;
         if (refreshOnEnable)
             RefreshState();
     }
 
+    private void OnDisable()
+    {
+        LocationSync.BackendLocationSynchronized -= OnLocationSynchronized;
+    }
+
+    private void OnLocationSynchronized()
+    {
+        // Another GET may be in flight while /location completes.
+        // Queue a refresh instead of losing this reconnect notification.
+        pendingRefresh = true;
+    }
+
     private void Update()
     {
-        if (!autoRefresh || Time.unscaledTime < nextRefreshTime)
+        if (pendingRefresh && !requestInProgress)
+        {
+            pendingRefresh = false;
+            RefreshState();
+            return;
+        }
+
+        // When a one-shot inspection fails during a Python restart, keep
+        // retrying until the panel shows real state again. Serialized
+        // autoRefresh=false must not leave a permanent connection error.
+        if ((!autoRefresh && !retryAfterConnectionError) ||
+            Time.unscaledTime < nextRefreshTime)
             return;
 
         nextRefreshTime = Time.unscaledTime + refreshIntervalSeconds;
@@ -84,7 +110,9 @@ public class BackendStateDebugPanel : MonoBehaviour
 
             if (request.result != UnityWebRequest.Result.Success)
             {
-                Show("<b>BACKEND STATE</b>\nConnection error: " + request.error);
+                retryAfterConnectionError = true;
+                nextRefreshTime = Time.unscaledTime + refreshIntervalSeconds;
+                Show("<b>BACKEND STATE</b>\nReconnecting: " + request.error);
                 Debug.LogWarning("BackendStateDebugPanel: " + request.error);
             }
             else
@@ -102,7 +130,11 @@ public class BackendStateDebugPanel : MonoBehaviour
                 if (result == null || result.state == null)
                     Show("<b>BACKEND STATE</b>\nCould not parse /state response.");
                 else
+                {
+                    retryAfterConnectionError = false;
                     Show(FormatState(result.state));
+                    Debug.Log("BackendStateDebugPanel: state display restored.");
+                }
             }
         }
         requestInProgress = false;
