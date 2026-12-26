@@ -48,8 +48,8 @@ public sealed class PlayerAnimationDriver : MonoBehaviour
         if (grounded) jumped = false;
         wasGrounded = grounded;
 
-        // Opening dialogue/inventory cancels attack/landing, but a real hit remains visible.
-        if (!player.canMove && oneShot != "Hit" && !(oneShot == "Attack" && allowAttackWhileLocked)) oneShot = null;
+        // Opening dialogue/inventory cancels movement actions.
+        if (!player.canMove && !(oneShot == "Attack" && allowAttackWhileLocked)) oneShot = null;
         if (player.canMove && oneShot == null && Cursor.lockState == CursorLockMode.Locked && Input.GetMouseButtonDown(0))
         {
             allowAttackWhileLocked = false;
@@ -69,11 +69,10 @@ public sealed class PlayerAnimationDriver : MonoBehaviour
 
     public void PlayAttack()
     {
-        if (dead || animator == null || oneShot == "Hit") return;
+        if (dead || animator == null) return;
         allowAttackWhileLocked = true;
         PlayOnce("Attack");
     }
-    public void PlayHit() { if (!dead && animator != null) PlayOnce("Hit"); }
     public void PlayDeath() { if (!dead && animator != null) { dead = true; oneShot = null; SetState("Death", true); } }
 
     private void PlayOnce(string name)

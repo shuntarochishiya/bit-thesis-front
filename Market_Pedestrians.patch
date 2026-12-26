@@ -1,0 +1,99 @@
+diff --git a/Assets/DynAgentGameplay/TownCrowd.cs b/Assets/DynAgentGameplay/TownCrowd.cs
+index 4884c0a..8cbedfd 100644
+--- a/Assets/DynAgentGameplay/TownCrowd.cs
++++ b/Assets/DynAgentGameplay/TownCrowd.cs
+@@ -90,6 +90,94 @@ namespace DynAgentGameplay
+             }
+             if (positions.Count < limit)
+                 Debug.LogWarning("Town crowd: placed " + positions.Count + " of " + limit + " requested pedestrians; some road points were blocked.");
++            SpawnMarketCrowd(config, animationController, player);
++        }
++
++        private void SpawnMarketCrowd(TownCrowdConfig config, RuntimeAnimatorController animationController, PlayerController player)
++        {
++            // Locate the existing merchant only as a landmark. Do not modify its object or components.
++            Transform merchant = null;
++            foreach (var target in FindObjectsOfType<RpgWorldTarget>())
++                if (target.kind == RpgWorldTarget.TargetKind.Merchant) { merchant = target.transform; break; }
++            if (merchant == null)
++            {
++                var named = GameObject.Find("Merchant");
++                if (named != null) merchant = named.transform;
++            }
++            if (merchant == null)
++            {
++                Debug.LogWarning("Market crowd: merchant landmark not found; market pedestrians were not spawned.");
++                return;
++            }
++
++            // A small local grid allows walking on any supported open ground, not only path assets.
++            var marketNodes = new List<Vector3>();
++            const float spacing = 2.4f;
++            for (int x = -3; x <= 3; x++)
++                for (int z = -3; z <= 3; z++)
++                {
++                    Vector3 offset = new Vector3(x * spacing, 0f, z * spacing);
++                    if (offset.sqrMagnitude < 2.5f * 2.5f || offset.sqrMagnitude > 7.5f * 7.5f) continue;
++                    Vector3 surface;
++                    if (FindGround(merchant.position + offset, out surface) && ClearSpace(surface))
++                        marketNodes.Add(surface);
++                }
++            if (marketNodes.Count < 2)
++            {
++                Debug.LogWarning("Market crowd: not enough free grounded positions around the merchant.");
++                return;
++            }
++            // The previous config contains Adventure peasants and Knights soldiers.
++            GameObject adventure = null, knights = null;
++            foreach (var prefab in config.prefabs)
++            {
++                if (prefab == null) continue;
++                if (adventure == null && prefab.name.StartsWith("Character_Peasant")) adventure = prefab;
++                if (knights == null && prefab.name.StartsWith("Character_Soldier")) knights = prefab;
++            }
++            var selected = new[] { adventure, knights };
++            var candidates = new List<Vector3>(marketNodes);
++            for (int i = candidates.Count - 1; i > 0; i--)
++            {
++                int j = Random.Range(0, i + 1);
++                Vector3 temp = candidates[i]; candidates[i] = candidates[j]; candidates[j] = temp;
++            }
++            var placed = new List<Vector3>();
++            foreach (var prefab in selected)
++            {
++                if (prefab == null)
++                {
++                    Debug.LogWarning("Market crowd: an Adventure peasant or Knights soldier prefab is missing from TownCrowdConfig.");
++                    continue;
++                }
++                foreach (var position in candidates)
++                {
++                    if ((position - merchant.position).sqrMagnitude < 3.5f * 3.5f) continue;
++                    if (player != null && (player.transform.position - position).sqrMagnitude < 3f * 3f) continue;
++                    bool occupied = false;
++                    foreach (var other in placed)
++                        if ((other - position).sqrMagnitude < 2.5f * 2.5f) { occupied = true; break; }
++                    if (occupied || !ClearSpace(position)) continue;
++                    GameObject actor = Instantiate(prefab, position + Vector3.up * 0.03f,
++                        Quaternion.Euler(0, Random.Range(0f, 360f), 0));
++                    actor.name = "Market pedestrian " + (placed.Count + 1);
++                    actor.transform.SetParent(transform, true);
++                    var animator = actor.GetComponentInChildren<Animator>();
++                    if (animator == null || animator.avatar == null || !animator.avatar.isValid || !animator.avatar.isHuman)
++                    {
++                        Debug.LogWarning("Market crowd: prefab has no valid Humanoid avatar: " + prefab.name);
++                        Destroy(actor);
++                        break;
++                    }
++                    animator.runtimeAnimatorController = animationController;
++                    animator.applyRootMotion = false;
++                    actor.AddComponent<TownWalker>().Initialize(marketNodes, animator);
++                    placed.Add(position);
++                    break;
++                }
++            }
++            if (placed.Count < selected.Length)
++                Debug.LogWarning("Market crowd: placed " + placed.Count + " of 2 pedestrians; some free grounded positions or prefabs were missing.");
+         }
+         private static bool ClearSpace(Vector3 pos)
+         {

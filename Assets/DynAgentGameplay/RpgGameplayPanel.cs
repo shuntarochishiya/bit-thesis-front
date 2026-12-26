@@ -15,6 +15,8 @@ namespace DynAgentGameplay
         [Tooltip("Optional override. If empty, use the existing LocationSync component.")]
         [SerializeField] private string locationId = "";
 
+        public string BackendUrl => serverUrl;
+
         [Header("Player")]
         [Tooltip("Optional movement component. PlayerController is detected automatically.")]
         [SerializeField] private Behaviour movement;
@@ -33,8 +35,6 @@ namespace DynAgentGameplay
         private CursorLockMode oldCursorLock;
         private Catalog catalog;
         private GameState state;
-        private bool hasObservedPlayerHealth;
-        private int lastObservedPlayerHealth;
         private string pendingItem, pendingId;
         private string status = "", draft = "";
         private int tab;
@@ -156,7 +156,7 @@ namespace DynAgentGameplay
             float best = float.PositiveInfinity;
             foreach (var target in RpgWorldTarget.EnabledTargets)
             {
-                if (!InRange(target)) continue;
+                if (target.kind == RpgWorldTarget.TargetKind.Enemy || !InRange(target)) continue;
                 float distance = (target.InteractionPosition - PlayerPosition).sqrMagnitude;
                 if (distance < best)
                 {
@@ -364,7 +364,6 @@ namespace DynAgentGameplay
             yield return Send("/state", null, response);
             state = response.ok ? Read<StateResponse>(response.body)?.state : null;
             if (state == null) status = response.ok ? "Invalid state response." : response.error;
-            else ObservePlayerHealth(state.player_health);
         }
 
         private IEnumerator LoadCatalog()
@@ -428,7 +427,6 @@ namespace DynAgentGameplay
             }
 
             state = turn.state;
-            if (state != null) ObservePlayerHealth(state.player_health);
             string result = turn.response ?? "";
             status = result;
             if (kind != RpgWorldTarget.TargetKind.Enemy)
@@ -485,7 +483,6 @@ namespace DynAgentGameplay
             var response = new Reply();
             yield return Send("/inventory", null, response);
             var payload = response.ok ? Read<InventoryData>(response.body) : null;
-            if (payload != null) ObservePlayerHealth(payload.player_health);
             if (payload == null || payload.items == null)
             {
                 inventoryData = null;
@@ -516,7 +513,6 @@ namespace DynAgentGameplay
             if (result != null && result.success && result.inventory != null && result.inventory.items != null)
             {
                 inventoryData = result.inventory;
-                ObservePlayerHealth(inventoryData.player_health);
                 if (result.receipt != null)
                 {
                     status = result.message + " Health: " + result.receipt.health_before +
@@ -539,20 +535,6 @@ namespace DynAgentGameplay
                 yield return LoadInventory();
                 if (!string.IsNullOrEmpty(useStatus)) status = useStatus;
             }
-        }
-
-        // A snapshot establishes a baseline; only a later decrease is a hit.
-        private void ObservePlayerHealth(int health)
-        {
-            if (hasObservedPlayerHealth && health < lastObservedPlayerHealth)
-            {
-                var animationDriver = GetComponent<PlayerAnimationDriver>();
-                if (animationDriver == null && movement != null)
-                    animationDriver = movement.GetComponent<PlayerAnimationDriver>();
-                if (animationDriver != null) animationDriver.PlayHit();
-            }
-            lastObservedPlayerHealth = health;
-            hasObservedPlayerHealth = true;
         }
 
         private static T Read<T>(string text) where T : class

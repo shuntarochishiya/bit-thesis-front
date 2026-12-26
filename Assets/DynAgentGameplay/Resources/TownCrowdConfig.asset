@@ -1,0 +1,23 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2d5e563bde30c1445aaad01954d31024, type: 3}
+  m_Name: TownCrowdConfig
+  m_EditorClassIdentifier: 
+  prefabs:
+  - {fileID: 179034, guid: a680ac69aa15dce4ca3d34bc515f671d, type: 3}
+  - {fileID: 116112, guid: 100dded3f80a43846a29e6fdf0e82019, type: 3}
+  - {fileID: 171706, guid: 0925457c2b2fe9f4a8747c59013d56d4, type: 3}
+  - {fileID: 111886, guid: 10b8f8b81a78d2b488d260466a8883d3, type: 3}
+  - {fileID: 172688, guid: 6724992a26d21854798810e3993415be, type: 3}
+  - {fileID: 196394, guid: aa03ca6a3953ccc4397f5f35d2aa0a6d, type: 3}
+  - {fileID: 157842, guid: ef3c7a6cdd822654c9ff74c4222fa2b9, type: 3}
+  population: 12

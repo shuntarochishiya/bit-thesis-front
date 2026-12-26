@@ -1,0 +1,335 @@
+diff --git a/Assets/DynAgentGameplay/Editor/TownCrowdSetup.cs b/Assets/DynAgentGameplay/Editor/TownCrowdSetup.cs
+new file mode 100644
+index 0000000..9a599fc
+--- /dev/null
++++ b/Assets/DynAgentGameplay/Editor/TownCrowdSetup.cs
+@@ -0,0 +1,46 @@
++using System.Collections.Generic;
++using UnityEngine;
++using UnityEditor;
++
++namespace DynAgentGameplay
++{
++    // Creates only a small reference asset; does not touch the scene or NPC prefabs.
++    [InitializeOnLoad]
++    public static class TownCrowdSetup
++    {
++        const string Dir = "Assets/DynAgentGameplay/Resources";
++        const string Path = Dir + "/TownCrowdConfig.asset";
++        static readonly string[] PrefabGuids = {
++            "a680ac69aa15dce4ca3d34bc515f671d", // peasant black
++            "100dded3f80a43846a29e6fdf0e82019", // peasant brown
++            "0925457c2b2fe9f4a8747c59013d56d4", // peasant white
++            "10b8f8b81a78d2b488d260466a8883d3", // knight black
++            "6724992a26d21854798810e3993415be", // knight brown
++            "aa03ca6a3953ccc4397f5f35d2aa0a6d", // soldier blue
++            "ef3c7a6cdd822654c9ff74c4222fa2b9"  // soldier black
++        };
++        static TownCrowdSetup() { EditorApplication.delayCall += Create; }
++        private static void Create()
++        {
++            if (EditorApplication.isPlayingOrWillChangePlaymode || AssetDatabase.LoadAssetAtPath<TownCrowdConfig>(Path) != null) return;
++            var prefabs = new List<GameObject>();
++            foreach (string guid in PrefabGuids)
++            {
++                string path = AssetDatabase.GUIDToAssetPath(guid);
++                var prefab = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<GameObject>(path);
++                if (prefab != null) prefabs.Add(prefab);
++            }
++            if (prefabs.Count == 0)
++            {
++                Debug.LogWarning("Town crowd: none of the selected character prefabs were found. Check that the asset packs and their .meta files are in the project.");
++                return;
++            }
++            if (!AssetDatabase.IsValidFolder("Assets/DynAgentGameplay")) AssetDatabase.CreateFolder("Assets", "DynAgentGameplay");
++            if (!AssetDatabase.IsValidFolder(Dir)) AssetDatabase.CreateFolder("Assets/DynAgentGameplay", "Resources");
++            var config = ScriptableObject.CreateInstance<TownCrowdConfig>();
++            config.prefabs = prefabs.ToArray();
++            AssetDatabase.CreateAsset(config, Path);
++            AssetDatabase.SaveAssets();
++        }
++    }
++}
+diff --git a/Assets/DynAgentGameplay/TownCrowd.cs b/Assets/DynAgentGameplay/TownCrowd.cs
+new file mode 100644
+index 0000000..4884c0a
+--- /dev/null
++++ b/Assets/DynAgentGameplay/TownCrowd.cs
+@@ -0,0 +1,122 @@
++using System.Collections;
++using System.Collections.Generic;
++using UnityEngine;
++using UnityEngine.SceneManagement;
++
++namespace DynAgentGameplay
++{
++    // These are newly instantiated extras, never the existing merchant or bartender.
++    public sealed class TownCrowd : MonoBehaviour
++    {
++        private const string RootName = "TownCrowd (runtime)";
++        private readonly List<Vector3> roads = new List<Vector3>();
++        private const float BodyRadius = 0.28f;
++
++        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
++        private static void Install()
++        {
++            SceneManager.sceneLoaded -= OnSceneLoaded;
++            SceneManager.sceneLoaded += OnSceneLoaded;
++            InstallForScene();
++        }
++        private static void OnSceneLoaded(Scene scene, LoadSceneMode mode) { InstallForScene(); }
++        private static void InstallForScene()
++        {
++            if (GameObject.Find(RootName) != null || GameObject.Find("TownScreenshot") == null) return;
++            if (Resources.Load<TownCrowdConfig>("TownCrowdConfig") == null) return;
++            new GameObject(RootName).AddComponent<TownCrowd>();
++        }
++        private IEnumerator Start()
++        {
++            yield return new WaitForFixedUpdate();
++            var town = GameObject.Find("TownScreenshot");
++            var config = Resources.Load<TownCrowdConfig>("TownCrowdConfig");
++            var animationController = Resources.Load<RuntimeAnimatorController>("PlayerAnimationGenerated");
++            if (town == null || config == null || config.prefabs == null || config.prefabs.Length == 0) yield break;
++            if (animationController == null)
++            {
++                Debug.LogWarning("Town crowd: the player's animation controller was not found; no pedestrians were spawned.");
++                yield break;
++            }
++            foreach (Transform t in town.GetComponentsInChildren<Transform>())
++            {
++                if (!t.name.StartsWith("SM_Env_Path_Tile") && !t.name.StartsWith("SM_Env_Path_Cobble")) continue;
++                Vector3 ground;
++                if (!FindGround(t.position, out ground)) continue;
++                bool duplicate = false;
++                foreach (Vector3 existing in roads)
++                    if ((existing - ground).sqrMagnitude < 0.8f * 0.8f) { duplicate = true; break; }
++                if (!duplicate) roads.Add(ground);
++            }
++            if (roads.Count == 0)
++            {
++                Debug.LogWarning("Town crowd: no usable street surfaces found. Check that the town ground has colliders.");
++                yield break;
++            }
++            // Shuffle a copy so crowd does not always start in the first street.
++            var candidates = new List<Vector3>(roads);
++            for (int i = candidates.Count - 1; i > 0; i--)
++            {
++                int j = Random.Range(0, i + 1);
++                Vector3 temp = candidates[i]; candidates[i] = candidates[j]; candidates[j] = temp;
++            }
++            var positions = new List<Vector3>();
++            var player = FindObjectOfType<PlayerController>();
++            int limit = Mathf.Clamp(config.population, 0, 30);
++            for (int n = 0; n < candidates.Count && positions.Count < limit; n++)
++            {
++                Vector3 pos = candidates[n];
++                if (player != null && (player.transform.position - pos).sqrMagnitude < 9f) continue;
++                bool nearby = false;
++                foreach (Vector3 other in positions)
++                    if ((other - pos).sqrMagnitude < 4f) { nearby = true; break; }
++                if (nearby || !ClearSpace(pos)) continue;
++                var prefab = config.prefabs[positions.Count % config.prefabs.Length];
++                if (prefab == null) continue;
++                GameObject actor = Instantiate(prefab, pos + Vector3.up * 0.03f, Quaternion.Euler(0, Random.Range(0f, 360f), 0));
++                actor.name = "Town pedestrian " + (positions.Count + 1);
++                actor.transform.SetParent(transform, true);
++                var animator = actor.GetComponentInChildren<Animator>();
++                if (animator == null || animator.avatar == null || !animator.avatar.isValid || !animator.avatar.isHuman)
++                {
++                    Debug.LogWarning("Town crowd: skipped a prefab without a valid Humanoid avatar: " + prefab.name);
++                    Destroy(actor);
++                    continue;
++                }
++                animator.runtimeAnimatorController = animationController;
++                animator.applyRootMotion = false;
++                actor.AddComponent<TownWalker>().Initialize(roads, animator);
++                positions.Add(pos);
++            }
++            if (positions.Count < limit)
++                Debug.LogWarning("Town crowd: placed " + positions.Count + " of " + limit + " requested pedestrians; some road points were blocked.");
++        }
++        private static bool ClearSpace(Vector3 pos)
++        {
++            return !Physics.CheckCapsule(pos + Vector3.up * 0.4f, pos + Vector3.up * 1.45f,
++                BodyRadius, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
++        }
++        public static bool FindGround(Vector3 point, out Vector3 ground)
++        {
++            // Road pieces can be non-colliding decals; use the actual supporting collider.
++            var hits = Physics.RaycastAll(point + Vector3.up * 2f, Vector3.down, 4f,
++                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
++            float best = float.PositiveInfinity;
++            ground = point;
++            bool found = false;
++            foreach (var hit in hits)
++            {
++                if (hit.collider == null || hit.normal.y < 0.7f) continue;
++                float diff = Mathf.Abs(hit.point.y - point.y);
++                if (diff > 1.2f || diff >= best) continue;
++                // Ignore characters and dynamic props as walking surfaces.
++                if (hit.collider.GetComponentInParent<CharacterController>() != null ||
++                    hit.collider.GetComponentInParent<Rigidbody>() != null) continue;
++                best = diff;
++                ground = hit.point;
++                found = true;
++            }
++            return found;
++        }
++    }
++}
+diff --git a/Assets/DynAgentGameplay/TownCrowdConfig.cs b/Assets/DynAgentGameplay/TownCrowdConfig.cs
+new file mode 100644
+index 0000000..fd6669e
+--- /dev/null
++++ b/Assets/DynAgentGameplay/TownCrowdConfig.cs
+@@ -0,0 +1,11 @@
++using UnityEngine;
++
++namespace DynAgentGameplay
++{
++    // References to existing prefabs; models are not copied or modified.
++    public sealed class TownCrowdConfig : ScriptableObject
++    {
++        public GameObject[] prefabs;
++        [Range(0, 30)] public int population = 12;
++    }
++}
+diff --git a/Assets/DynAgentGameplay/TownWalker.cs b/Assets/DynAgentGameplay/TownWalker.cs
+new file mode 100644
+index 0000000..a2cdfcf
+--- /dev/null
++++ b/Assets/DynAgentGameplay/TownWalker.cs
+@@ -0,0 +1,132 @@
++using System.Collections.Generic;
++using UnityEngine;
++
++namespace DynAgentGameplay
++{
++    // Simple local movement along nearby street nodes; no dialogue or combat.
++    [DisallowMultipleComponent]
++    public sealed class TownWalker : MonoBehaviour
++    {
++        private IList<Vector3> roads;
++        private Animator animator;
++        private CharacterController motor;
++        private Vector3 destination;
++        private bool hasDestination;
++        private float waitUntil, stuckSince, verticalSpeed;
++        private float speed;
++        private string currentState;
++
++        public void Initialize(IList<Vector3> streetNodes, Animator characterAnimator)
++        {
++            roads = streetNodes;
++            animator = characterAnimator;
++            motor = GetComponent<CharacterController>();
++            if (motor == null)
++            {
++                motor = gameObject.AddComponent<CharacterController>();
++                motor.radius = 0.3f;
++                motor.height = 1.8f;
++                motor.center = new Vector3(0f, 0.9f, 0f);
++                motor.slopeLimit = 45f;
++                motor.stepOffset = 0.25f;
++                motor.skinWidth = 0.04f;
++                motor.minMoveDistance = 0f;
++            }
++            speed = Random.Range(0.8f, 1.2f);
++            waitUntil = Time.time + Random.Range(0.3f, 3f);
++            Animate("Idle");
++        }
++        private void Update()
++        {
++            if (motor == null || roads == null || animator == null) return;
++            Vector3 motion = Vector3.zero;
++            if (!hasDestination && Time.time >= waitUntil) ChooseDestination();
++            if (hasDestination)
++            {
++                Vector3 to = destination - transform.position;
++                to.y = 0f;
++                float distance = to.magnitude;
++                if (distance < 0.35f)
++                {
++                    hasDestination = false;
++                    waitUntil = Time.time + Random.Range(1.2f, 4f);
++                    Animate("Idle");
++                }
++                else
++                {
++                    Vector3 direction = to / distance;
++                    Vector3 ground;
++                    // Do not walk off a ledge when a road has no supporting ground.
++                    if (TownCrowd.FindGround(transform.position + direction * 0.45f, out ground) &&
++                        Mathf.Abs(ground.y - transform.position.y) <= 0.55f)
++                    {
++                        transform.rotation = Quaternion.Slerp(transform.rotation,
++                            Quaternion.LookRotation(direction), 6f * Time.deltaTime);
++                        motion = direction * Mathf.Min(speed * Time.deltaTime, distance);
++                    }
++                    else
++                    {
++                        hasDestination = false;
++                        waitUntil = Time.time + Random.Range(1f, 3f);
++                    }
++                }
++            }
++            if (motor.isGrounded && verticalSpeed < 0f) verticalSpeed = -2f;
++            verticalSpeed += -20f * Time.deltaTime;
++            Vector3 before = transform.position;
++            motor.Move(motion + Vector3.up * (verticalSpeed * Time.deltaTime));
++            if ((motor.collisionFlags & CollisionFlags.Above) != 0 && verticalSpeed > 0f) verticalSpeed = 0f;
++            Vector3 moved = transform.position - before;
++            moved.y = 0f;
++            if (motion.sqrMagnitude > 0f && moved.sqrMagnitude > motion.sqrMagnitude * 0.0025f)
++            {
++                stuckSince = 0f;
++                Animate("Walk");
++            }
++            else
++            {
++                Animate("Idle");
++                if (hasDestination && motion.sqrMagnitude > 0f)
++                {
++                    if (stuckSince <= 0f) stuckSince = Time.time;
++                    if (Time.time - stuckSince >= 1.2f)
++                    {
++                        hasDestination = false;
++                        waitUntil = Time.time + Random.Range(1f, 3f);
++                        stuckSince = 0f;
++                    }
++                }
++            }
++        }
++        private void ChooseDestination()
++        {
++            var candidates = new List<Vector3>();
++            Vector3 here = transform.position;
++            foreach (var node in roads)
++            {
++                float dx = Mathf.Abs(node.x - here.x);
++                float dz = Mathf.Abs(node.z - here.z);
++                float distance = new Vector2(dx, dz).magnitude;
++                if (distance < 1.4f || distance > 5.2f || Mathf.Abs(node.y - here.y) > 0.7f) continue;
++                // Prefer road segments along the grid instead of cutting diagonally through houses.
++                if (Mathf.Min(dx, dz) > 1.5f) continue;
++                candidates.Add(node);
++            }
++            if (candidates.Count == 0)
++            {
++                waitUntil = Time.time + Random.Range(2f, 4f);
++                return;
++            }
++            destination = candidates[Random.Range(0, candidates.Count)];
++            hasDestination = true;
++            stuckSince = 0f;
++        }
++        private void Animate(string state)
++        {
++            if (animator == null || currentState == state) return;
++            currentState = state;
++            animator.speed = 1f;
++            animator.CrossFadeInFixedTime(state, 0.16f, 0, 0f);
++        }
++    }
++}
